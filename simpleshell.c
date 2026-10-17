@@ -58,10 +58,11 @@ char** read_command(char* command){
 }
 
 static void my_handler(int signal) {
-    int status;
+	(void)signal;
+	int status;
     pid_t pid;
     int i;
-    while (1) {
+    while (1){
         pid = waitpid(-1, &status, WNOHANG);
         if (pid <= 0)break;
         sem_wait(&processtable->sem);
@@ -70,6 +71,27 @@ static void my_handler(int signal) {
                 processtable->table[i].state = 2; 
             }
         }
+        sem_post(&processtable->sem);
+    }
+}
+
+static void reap_children(void) {
+    int status;
+    pid_t pid;
+
+    while ((pid = waitpid(-1, &status, WNOHANG)) > 0) {
+        if (!WIFEXITED(status) && !WIFSIGNALED(status))
+            continue;
+
+        sem_wait(&processtable->sem);
+
+        for (int i = 0; i < processtable->count; i++) {
+            if (processtable->table[i].pid == pid) {
+                processtable->table[i].state = 2;
+                break;
+            }
+        }
+
         sem_post(&processtable->sem);
     }
 }
@@ -83,6 +105,10 @@ void submit(char* command) {
     if (args==NULL) {
         return;
     }
+	if(args[0]==NULL) {
+    	free(args);
+    	return;
+	}
     if (strcmp(args[0], "submit") == 0) {
         if (args[1] == NULL) {
             printf("Usage: submit ./a.out");
@@ -97,6 +123,11 @@ void submit(char* command) {
         }
         if (child > 0) {
             waitpid(child, &status, WUNTRACED);
+			if (!WIFSTOPPED(status)) {
+        	/* child exited without stopping, so exec failed: do not add it */
+        	free(args);
+        	return;
+    		}
             sem_wait(&processtable->sem);
             if (processtable->count < 256) {
                 p = &(processtable->table[processtable->count]);
@@ -205,10 +236,13 @@ void shell_loop() {
             exit(1);
         }
         fgets(command, 1024, stdin);
+		reap_children();
         res = strcmp(command, "exit\n");
         if(res==0){
+			reap_children();
             kill(scheduler_pid, SIGINT);
             waitpid(scheduler_pid, NULL, 0);
+			reap_children();
             display_info();
             free(command);
             break;
@@ -254,7 +288,7 @@ int main(int argc,char** argv) {
         sprintf(ncpu_str, "%d", ncpu);
         sprintf(tslice_str, "%d", tslice);
 
-        scheduler_args[0] = "./SimpleScheduler";
+        scheduler_args[0] = "./simplescheduler";
         scheduler_args[1] = ncpu_str;
         scheduler_args[2] = tslice_str;
         scheduler_args[3] = NULL;
