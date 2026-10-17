@@ -68,6 +68,8 @@ int main(int argc, char** argv) {
     int check_idx;
     int i;
     int res;
+    int sched_idx[256];   /* indices scheduled in the current quantum */
+    int nsched;
 
     if (argc != 3) {
         fprintf(stderr, "Usage: %s <ncpu> <tslice>\n", argv[0]);
@@ -99,12 +101,14 @@ int main(int argc, char** argv) {
 
         running = 0;
         scheduled_count = 0;
+        nsched = 0;
         for (i = 0; i < processtable->count && running < ncpu; i++) {
             check_idx = (current_idx + i) % processtable->count;
 
             if (processtable->table[check_idx].state == 0) {
                 kill(processtable->table[check_idx].pid, SIGCONT);
                 processtable->table[check_idx].state = 1;
+                sched_idx[nsched++] = check_idx;
                 running = running + 1;
                 scheduled_count = scheduled_count + 1;
             }
@@ -113,10 +117,11 @@ int main(int argc, char** argv) {
         if (processtable->count > 0) {
             current_idx = (current_idx + scheduled_count) % processtable->count;
         } else {
-            current_idx = (current_idx + scheduled_count) % 1;
+            current_idx = 0;
         }
+
         for (i = 0; i < processtable->count; i++) {
-            if (processtable->table[i].state == 0) { 
+            if (processtable->table[i].state == 0) {
                 processtable->table[i].time_ready_q = processtable->table[i].time_ready_q + 1;
             }
         }
@@ -124,16 +129,18 @@ int main(int argc, char** argv) {
         sem_post(&processtable->sem);
         usleep(tslice * 1000);
         sem_wait(&processtable->sem);
-        for (i = 0; i < processtable->count; i++) {
-            if (processtable->table[i].state == 1) {
-            kill(processtable->table[i].pid, SIGSTOP);
-            processtable->table[i].state = 0;
-            processtable->table[i].time_running_q = processtable->table[i].time_running_q + 1;
-            } else if (processtable->table[i].state == 2 &&
-                processtable->table[i].time_running_q == 0) {
-                processtable->table[i].time_running_q = 1;
-    }
-}
+
+        for (i = 0; i < nsched; i++) {
+            int idx = sched_idx[i];
+            if (processtable->table[idx].state == 1) {
+                /* still alive after its quantum: stop it */
+                kill(processtable->table[idx].pid, SIGSTOP);
+                processtable->table[idx].state = 0;
+            }
+            /* ran this quantum (finished or stopped): count 1 x TSLICE */
+            processtable->table[idx].time_running_q = processtable->table[idx].time_running_q + 1;
+        }
+
         finished_count = 0;
         for (i = 0; i < processtable->count; i++) {
             if (processtable->table[i].state == 2) {
@@ -142,7 +149,7 @@ int main(int argc, char** argv) {
         }
         if (finished_count == processtable->count && stop_scheduler == 1) {
             sem_post(&processtable->sem);
-            break; 
+            break;
         }
         sem_post(&processtable->sem);
     }
