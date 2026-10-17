@@ -33,6 +33,7 @@ int tslice;
 pid_t scheduler_pid = 0;
 int shm_fd;
 volatile int scheduler_exited = 0;
+volatile sig_atomic_t got_sigint = 0;
 
 int length(int n) {
     if (n == 0) return 1;
@@ -66,19 +67,11 @@ static void my_handler(int signal) {
     (void)signal;
 }
 
-/* Ctrl+C: kill scheduler and unfinished jobs, remove shared memory, exit */
+/* Ctrl+C: only set a flag; shell_loop then does the normal shutdown
+   (waits for all jobs to finish, then prints the table). */
 static void sigint_handler(int sig) {
     (void)sig;
-    if (scheduler_pid > 0) {
-        kill(scheduler_pid, SIGKILL);
-    }
-    for (int i = 0; i < processtable->count; i++) {
-        if (processtable->table[i].state != 2) {
-            kill(processtable->table[i].pid, SIGKILL);
-        }
-    }
-    shm_unlink(SHM_NAME);
-    _exit(130);
+    got_sigint = 1;
 }
 
 static void reap_children(void) {
@@ -134,6 +127,8 @@ void submit(char* command) {
             return;
         }
         if (child == 0) {
+            /* own process group: terminal Ctrl+C must not kill the job */
+            setpgid(0, 0);
             execvp(args[1], &args[1]);
             perror("exec failed");
             exit(1);
@@ -270,13 +265,17 @@ void shell_loop() {
             exit(1);
         }
 
-        if (fgets(command, 1024, stdin) == NULL) {
-            if (feof(stdin)) {
-                /* EOF (Ctrl+D): behave exactly like the exit command */
+        if (got_sigint) {
+            /* Ctrl+C: behave like a normal termination */
+            strcpy(command, "exit\n");
+            printf("\n");
+        } else if (fgets(command, 1024, stdin) == NULL) {
+            if (got_sigint || feof(stdin)) {
+                /* Ctrl+C or EOF (Ctrl+D): terminate */
                 strcpy(command, "exit\n");
                 printf("\n");
             } else {
-                /* interrupted by a signal (EINTR): reap and show the prompt again */
+                /* interrupted by SIGCHLD (EINTR): reap, do not reprint the prompt */
                 clearerr(stdin);
                 reap_children();
                 show_prompt = 0;
@@ -339,8 +338,9 @@ int main(int argc, char** argv) {
         exit(1);
     }
 
-    /* SIGINT (Ctrl+C): clean shutdown of scheduler and shared memory */
+    /* SIGINT (Ctrl+C): graceful shutdown, no SA_RESTART so fgets is interrupted */
     memset(&sa_int, 0, sizeof(sa_int));
+    sa_int.sa_flags = 0;
     sa_int.sa_handler = sigint_handler;
     sigemptyset(&sa_int.sa_mask);
     if (sigaction(SIGINT, &sa_int, NULL) < 0) {
