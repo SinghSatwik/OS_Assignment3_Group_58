@@ -126,18 +126,21 @@ int main(int argc, char** argv) {
         sem_wait(&processtable->sem);
         for (i = 0; i < processtable->count; i++) {
             if (processtable->table[i].state == 1) {
-                kill(processtable->table[i].pid, SIGSTOP);
-                processtable->table[i].state = 0;
-                processtable->table[i].time_running_q = processtable->table[i].time_running_q + 1;
-            }
-        }
+            kill(processtable->table[i].pid, SIGSTOP);
+            processtable->table[i].state = 0;
+            processtable->table[i].time_running_q = processtable->table[i].time_running_q + 1;
+            } else if (processtable->table[i].state == 2 &&
+                processtable->table[i].time_running_q == 0) {
+                processtable->table[i].time_running_q = 1;
+    }
+}
         finished_count = 0;
         for (i = 0; i < processtable->count; i++) {
             if (processtable->table[i].state == 2) {
                 finished_count = finished_count + 1;
             }
         }
-        if (finished_count == processtable->count && processtable->count > 0 && stop_scheduler == 1) {
+        if (finished_count == processtable->count && stop_scheduler == 1) {
             sem_post(&processtable->sem);
             break; 
         }
