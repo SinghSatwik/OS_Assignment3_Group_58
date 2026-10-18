@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
     int check_idx;
     int i;
     int res;
-    int sched_idx[256];   /* indices scheduled in the current quantum */
+    int sched_idx[256];   
     int nsched;
 
     if (argc != 3) {
@@ -133,11 +133,9 @@ int main(int argc, char** argv) {
         for (i = 0; i < nsched; i++) {
             int idx = sched_idx[i];
             if (processtable->table[idx].state == 1) {
-                /* still alive after its quantum: stop it */
                 kill(processtable->table[idx].pid, SIGSTOP);
                 processtable->table[idx].state = 0;
             }
-            /* ran this quantum (finished or stopped): count 1 x TSLICE */
             processtable->table[idx].time_running_q = processtable->table[idx].time_running_q + 1;
         }
 
