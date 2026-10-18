@@ -17,9 +17,9 @@
 typedef struct{
     char command[1024];
     pid_t pid;
-    unsigned int time_running_q; // quanta spent on cpu
-    unsigned int time_ready_q;   // quanta spent waiting
-    int state;                   // 0 = ready, 1 = running, 2 = finished
+    unsigned int time_running_q; 
+    unsigned int time_ready_q;   
+    int state;                   
 } Process;
 
 typedef struct{
@@ -60,15 +60,10 @@ char** read_command(char* command){
     return args;
 }
 
-/* SIGCHLD handler: intentionally empty (async-signal-safe).
-   It only exists so that blocking calls get interrupted (EINTR).
-   Children are reaped in reap_children(). */
 static void my_handler(int signal) {
     (void)signal;
 }
 
-/* Ctrl+C: only set a flag; shell_loop then does the normal shutdown
-   (waits for all jobs to finish, then prints the table). */
 static void sigint_handler(int sig) {
     (void)sig;
     got_sigint = 1;
@@ -94,7 +89,6 @@ static void reap_children(void) {
                 break;
             }
         }
-
         sem_post(&processtable->sem);
     }
 }
@@ -127,14 +121,11 @@ void submit(char* command) {
             return;
         }
         if (child == 0) {
-            /* own process group: terminal Ctrl+C must not kill the job */
             setpgid(0, 0);
             execvp(args[1], &args[1]);
             perror("exec failed");
             exit(1);
         }
-
-        /* wait until the child stops itself (dummy_main.h) or dies; retry on EINTR */
         do {
             w = waitpid(child, &status, WUNTRACED);
         } while (w == -1 && errno == EINTR);
@@ -145,7 +136,6 @@ void submit(char* command) {
             return;
         }
         if (!WIFSTOPPED(status)) {
-            /* child exited without stopping, so exec failed: do not add it */
             free(args);
             return;
         }
@@ -266,16 +256,13 @@ void shell_loop() {
         }
 
         if (got_sigint) {
-            /* Ctrl+C: behave like a normal termination */
             strcpy(command, "exit\n");
             printf("\n");
         } else if (fgets(command, 1024, stdin) == NULL) {
             if (got_sigint || feof(stdin)) {
-                /* Ctrl+C or EOF (Ctrl+D): terminate */
                 strcpy(command, "exit\n");
                 printf("\n");
             } else {
-                /* interrupted by SIGCHLD (EINTR): reap, do not reprint the prompt */
                 clearerr(stdin);
                 reap_children();
                 show_prompt = 0;
@@ -288,7 +275,6 @@ void shell_loop() {
         res = strcmp(command, "exit\n");
         if (res == 0) {
             kill(scheduler_pid, SIGINT);
-            /* keep reaping jobs until the scheduler itself exits */
             while (!scheduler_exited) {
                 reap_children();
                 if (!scheduler_exited) {
@@ -316,7 +302,7 @@ int main(int argc, char** argv) {
     int res;
 
     if (argc != 3) {
-        fprintf(stderr, "Usage: ./SimpleShell ncpu tslice\n");
+        fprintf(stderr, "Usage: ./simpleshell ncpu tslice\n");
         exit(1);
     }
     ncpu = atoi(argv[1]);
@@ -327,7 +313,6 @@ int main(int argc, char** argv) {
     }
     setup_shm_sem();
 
-    /* SIGCHLD: no SA_RESTART, so blocking calls return EINTR */
     memset(&sa, 0, sizeof(sa));
     sa.sa_flags = 0;
     sa.sa_handler = my_handler;
@@ -337,8 +322,6 @@ int main(int argc, char** argv) {
         perror("sigaction failed");
         exit(1);
     }
-
-    /* SIGINT (Ctrl+C): graceful shutdown, no SA_RESTART so fgets is interrupted */
     memset(&sa_int, 0, sizeof(sa_int));
     sa_int.sa_flags = 0;
     sa_int.sa_handler = sigint_handler;
